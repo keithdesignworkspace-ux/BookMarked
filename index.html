@@ -1,0 +1,78 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>BookMarked</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-warm: #F3F3EF;
+            --card-white: #FDFDFB;
+            --accent-yellow: #FFED4B;
+            --text-main: #1A1A1B;
+            --text-mute: #71717A;
+        }
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background-color: var(--bg-warm);
+            color: var(--text-main);
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            -webkit-font-smoothing: antialiased;
+        }
+        #root {
+            height: 100%;
+        }
+        .soft-card {
+            background: var(--card-white);
+            border-radius: 32px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.02), inset 0 1px 2px rgba(255,255,255,0.8);
+            transition: all 0.3s cubic-bezier(0.1, 0.7, 0.1, 1);
+        }
+        .soft-card:active {
+            transform: scale(0.98);
+        }
+        .glass-blur {
+            background: rgba(243, 243, 239, 0.8);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+        }
+        .shelf-scroll::-webkit-scrollbar {
+            width: 0px;
+        }
+        .aura-pulse {
+            animation: aura-glow 6s infinite alternate ease-in-out;
+        }
+        @keyframes aura-glow {
+            0% { transform: scale(1); opacity: 0.2; filter: blur(20px); }
+            100% { transform: scale(1.2); opacity: 0.5; filter: blur(40px); }
+        }
+        .nav-text {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-top: 4px;
+        }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@^19.2.3",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
+    "react/": "https://esm.sh/react@^19.2.3/",
+    "@google/genai": "https://esm.sh/@google/genai@^1.38.0"
+  }
+}
+</script>
+</head>
+<body>
+    <div id="root"></div>
+</body>
+</html>
