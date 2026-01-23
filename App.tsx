@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Book, BookmarkStyle, ReadingStatus, UserProfile, Recommendation } from './types';
 import { analyzeBookCover, getVibeSuggestions } from './services/geminiService';
-import { fetchBookMetadata, searchBooks } from './services/googleBooksService';
+import { searchBooks } from './services/googleBooksService';
 import { BookmarkOverlay } from './components/BookmarkOverlays';
 import { BookmarkModal } from './components/BookmarkModal';
 
@@ -99,60 +99,45 @@ const App: React.FC = () => {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  
-  // Use number type instead of NodeJS.Timeout for browser environments to avoid namespace issues.
   const searchTimeoutRef = useRef<number | null>(null);
 
-  // Initialize Guest Session and Persistence
   useEffect(() => {
     let guestId = localStorage.getItem('bm_guest_id');
     if (!guestId) {
       guestId = 'guest_' + Math.random().toString(36).substr(2, 9);
       localStorage.setItem('bm_guest_id', guestId);
     }
-
-    const savedBooks = localStorage.getItem(`bm_books_${guestId}`);
-    if (savedBooks) setBooks(JSON.parse(savedBooks));
-
+    const savedBooksStr = localStorage.getItem(`bm_books_${guestId}`);
+    const savedBooks = savedBooksStr ? JSON.parse(savedBooksStr) : [];
+    setBooks(savedBooks);
     setUser({ 
       display_name: 'Guest Curator', 
       account_created_date: Date.now(), 
-      total_books_read: books.filter(b => b.reading_status === ReadingStatus.FINISHED).length 
+      total_books_read: savedBooks.filter((b: Book) => b.reading_status === ReadingStatus.FINISHED).length 
     });
   }, []);
 
-  // Sync Logic
   useEffect(() => {
     const guestId = localStorage.getItem('bm_guest_id');
     if (!guestId) return;
-
     setIsSyncing(true);
     localStorage.setItem(`bm_books_${guestId}`, JSON.stringify(books));
-    
-    // Simulate cloud sync delay
     const timeout = setTimeout(() => setIsSyncing(false), 800);
-
     if (books.length > 0) {
       const genres = Array.from(new Set(books.map(b => b.genre)));
       const titles = books.map(b => b.title).slice(-3);
       getVibeSuggestions(genres, titles).then(setRecommendations).catch(console.warn);
     }
-
     return () => clearTimeout(timeout);
   }, [books]);
 
-  // Handle Search Suggestions (Debounced)
   useEffect(() => {
     if (activeTab !== 'eBooks') return;
-    
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
-
     if (searchQuery.length < 3) {
       setSuggestions([]);
       return;
     }
-
-    // Use window.setTimeout for browser-specific return type (number)
     searchTimeoutRef.current = window.setTimeout(async () => {
       try {
         const results = await searchBooks(searchQuery);
@@ -161,13 +146,11 @@ const App: React.FC = () => {
         console.warn("Suggestion fetch failed", e);
       }
     }, 400);
-
     return () => {
       if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
     };
   }, [searchQuery, activeTab]);
 
-  // Handle Tab Changes (Special handling for Scan)
   const handleTabClick = (tabId: string) => {
     if (tabId === 'Scan') {
       openCamera();
@@ -176,26 +159,17 @@ const App: React.FC = () => {
     }
   };
 
-  // Camera Logic - Optimized for Laptops
   const openCamera = async () => {
     try {
       const constraints = { 
-        video: { 
-          facingMode: { ideal: 'environment' }, 
-          width: { ideal: 1280 }, 
-          height: { ideal: 720 } 
-        } 
+        video: { facingMode: { ideal: 'environment' } as ConstrainDOMString, width: { ideal: 1280 }, height: { ideal: 720 } } 
       };
       const s = await navigator.mediaDevices.getUserMedia(constraints);
       setCameraStream(s);
       setIsCameraOpen(true);
-      // Wait for the video element to be available in the overlay
-      setTimeout(() => {
-        if (videoRef.current) videoRef.current.srcObject = s;
-      }, 100);
+      setTimeout(() => { if (videoRef.current) videoRef.current.srcObject = s; }, 100);
     } catch (e) {
-      console.error("Camera error:", e);
-      alert("Could not access camera. Please check permissions.");
+      alert("Could not access camera.");
     }
   };
 
@@ -210,17 +184,12 @@ const App: React.FC = () => {
     setLoading(true);
     const ctx = canvasRef.current.getContext('2d');
     if (ctx) {
-      // Draw frame to canvas for Gemini processing
       ctx.drawImage(videoRef.current, 0, 0, 640, 480);
       const b64 = canvasRef.current.toDataURL('image/jpeg').split(',')[1];
       closeCamera();
-      
       try {
-        // Fast-track: Gemini identifies AND retrieves full metadata in one search step
         const data = await analyzeBookCover(b64);
-        
         if (data && data.title) {
-          // Add the book immediately using the enriched data from Gemini's global search
           addBook({
             book_id: 'scan_' + Math.random().toString(36).substr(2, 9),
             title: data.title,
@@ -231,11 +200,9 @@ const App: React.FC = () => {
             description: data.description,
             preview_link: data.preview_link
           });
-        } else {
-          throw new Error("Invalid search result");
         }
       } catch (e) {
-        alert("Scan timed out or recognition failed. Please try again with better lighting.");
+        alert("Scan failed.");
       } finally {
         setLoading(false);
       }
@@ -273,7 +240,7 @@ const App: React.FC = () => {
       const res = await searchBooks(searchQuery);
       setSearchResults(res);
     } catch (e) {
-      alert("Search failed. Check your connection.");
+      alert("Search failed.");
     } finally {
       setLoading(false);
     }
@@ -281,22 +248,13 @@ const App: React.FC = () => {
 
   const updateBook = (updates: Partial<Book>) => {
     if (!selectedBook) return;
-    
-    if (updates.current_page !== undefined) {
-      if (updates.current_page >= selectedBook.total_pages) {
-        updates.reading_status = ReadingStatus.FINISHED;
-      } else if (updates.current_page > 0) {
-        updates.reading_status = ReadingStatus.CURRENTLY_READING;
-      }
-    }
-
     const newBooks = books.map(b => b.id === selectedBook.id ? { ...b, ...updates } : b);
     setBooks(newBooks);
     setSelectedBook({ ...selectedBook, ...updates });
   };
 
   const deleteBook = (id: string) => {
-    if (confirm("Remove this book from your shelf?")) {
+    if (confirm("Remove this book?")) {
       setBooks(prev => prev.filter(b => b.id !== id));
       setIsDetailOpen(false);
     }
@@ -304,7 +262,6 @@ const App: React.FC = () => {
 
   return (
     <div className="flex flex-col h-screen bg-[#F3F3EF] text-[#1A1A1B] overflow-hidden">
-      {/* HEADER */}
       <header className="px-6 pt-12 pb-6 flex justify-between items-center shrink-0">
         <Logo />
         <div className="flex items-center space-x-3">
@@ -318,43 +275,48 @@ const App: React.FC = () => {
         </div>
       </header>
 
-      {/* MAIN VIEW */}
       <main className="flex-1 px-6 overflow-hidden">
         {activeTab === 'Shelf' && (
           <div className="flex flex-col h-full">
-            <div className="flex justify-between items-baseline mb-4 shrink-0">
+            <div className="flex justify-between items-baseline mb-3 shrink-0">
               <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A]">The Virtual Rack</h3>
-              <span className="text-[9px] font-bold opacity-30 tracking-tight">Scroll horizontally</span>
+              <span className="text-[9px] font-bold opacity-30 tracking-tight uppercase">Swipe for library</span>
             </div>
 
-            {/* NEW: BOOK RACK SHELF */}
-            <div className="relative mb-8 shrink-0">
-              <div className="flex overflow-x-auto shelf-scroll space-x-4 pb-4 pt-2 px-1 items-end min-h-[160px]">
+            {/* ENHANCED BOOK RACK SHELF */}
+            <div className="relative mb-10 shrink-0">
+              <div className="absolute inset-0 bg-gradient-to-b from-black/[0.03] to-transparent rounded-[40px] pointer-events-none"></div>
+              
+              <div className="flex overflow-x-auto shelf-scroll space-x-5 pb-8 pt-4 px-3 items-end min-h-[180px]">
                 {books.length === 0 ? (
-                  <div className="w-full flex flex-col items-center justify-center py-8 opacity-20 border-2 border-dashed border-black/10 rounded-[32px]">
+                  <div className="w-full flex flex-col items-center justify-center py-10 opacity-20 border-2 border-dashed border-black/10 rounded-[40px] bg-white/50">
                     <Icons.Library />
-                    <span className="text-[9px] font-bold uppercase mt-2">Rack is empty</span>
+                    <span className="text-[9px] font-bold uppercase mt-2 tracking-widest">Rack Empty</span>
                   </div>
                 ) : (
                   books.map(book => (
                     <div 
                       key={`rack-${book.id}`}
                       onClick={() => { setSelectedBook(book); setIsDetailOpen(true); }}
-                      className="relative shrink-0 w-24 h-36 rounded-lg overflow-hidden shadow-xl active:scale-95 transition-transform cursor-pointer border-r border-black/10 bg-[#EBEDE4]"
+                      className="relative shrink-0 w-28 h-40 rounded-xl overflow-hidden shadow-[0_15px_30px_rgba(0,0,0,0.12)] active:scale-95 transition-all duration-300 cursor-pointer group hover:-translate-y-2"
                     >
                       <img src={book.high_res_cover_url} className="w-full h-full object-cover" alt="" />
                       <BookmarkOverlay style={book.custom_bookmark_style} />
-                      <div className="absolute inset-y-0 left-0 w-1 bg-gradient-to-r from-black/20 to-transparent"></div>
+                      <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/20 to-transparent"></div>
+                      <div className="absolute inset-y-0 left-0 w-px bg-white/10"></div>
+                      <div className="absolute inset-0 bg-black/5 opacity-0 group-active:opacity-100 transition-opacity"></div>
                     </div>
                   ))
                 )}
               </div>
-              {/* The Shelf Ledge */}
-              <div className="absolute bottom-0 left-0 right-0 h-2 bg-white/40 rounded-full shadow-sm border-t border-black/5"></div>
+              <div className="absolute bottom-0 left-0 right-0 h-4 bg-[#EBEDE4] rounded-full shadow-[0_-1px_2px_rgba(255,255,255,0.8),_0_5px_15px_rgba(0,0,0,0.05)] border-t border-black/5 flex items-center justify-center">
+                 <div className="w-2/3 h-px bg-black/5"></div>
+              </div>
             </div>
 
             <div className="flex justify-between items-baseline mb-4 shrink-0">
-              <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A]">Detailed List</h3>
+              <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A]">Collection Archive</h3>
+              <span className="text-[9px] font-bold opacity-30 tracking-tight uppercase">{books.length} Volumes</span>
             </div>
             
             <div className="flex-1 overflow-y-auto shelf-scroll space-y-4 pb-32">
@@ -363,31 +325,34 @@ const App: React.FC = () => {
                   <div className="w-16 h-16 bg-[#FFED4B] rounded-full flex items-center justify-center mb-4 shadow-sm">
                     <Icons.Scan />
                   </div>
-                  <p className="text-xs font-bold uppercase tracking-widest opacity-40 text-center">Tap to search global libraries<br/>via camera scan</p>
+                  <p className="text-xs font-bold uppercase tracking-widest opacity-40 text-center">Scan Cover to Begin</p>
                 </div>
               ) : (
                 books.map(book => (
                   <div 
                     key={book.id} 
                     onClick={() => { setSelectedBook(book); setIsDetailOpen(true); }} 
-                    className="soft-card p-4 flex items-center space-x-4 bg-white/60 active:bg-white transition-all"
+                    className="soft-card p-4 flex items-center space-x-4 bg-white active:bg-[#FDFDFB] border border-black/[0.02] hover:shadow-md transition-all"
                   >
                     <div className="w-16 h-24 rounded-xl overflow-hidden shadow-sm relative flex-shrink-0 bg-[#EBEDE4]">
                       <img src={book.high_res_cover_url} className="w-full h-full object-cover" alt="" />
                       <BookmarkOverlay style={book.custom_bookmark_style} />
                     </div>
                     <div className="flex-grow">
-                      <h4 className="font-bold text-xs line-clamp-1">{book.title}</h4>
-                      <p className="text-[9px] font-bold text-[#71717A] uppercase mt-0.5">{book.author}</p>
-                      <div className="mt-4 flex flex-col space-y-1">
+                      <h4 className="font-bold text-[13px] leading-tight line-clamp-1">{book.title}</h4>
+                      <p className="text-[10px] font-bold text-[#71717A] uppercase mt-0.5 tracking-wide">{book.author}</p>
+                      <div className="mt-4 flex flex-col space-y-1.5">
                         <div className="flex justify-between items-center">
-                          <span className="text-xs font-bold">{Math.round((book.current_page / book.total_pages) * 100)}%</span>
-                          <span className={`text-[9px] font-bold uppercase tracking-widest ${book.reading_status === ReadingStatus.FINISHED ? 'text-green-600' : 'opacity-40'}`}>
+                          <span className="text-[10px] font-black">{Math.round((book.current_page / book.total_pages) * 100)}%</span>
+                          <span className={`text-[10px] font-bold uppercase ${book.reading_status === ReadingStatus.FINISHED ? 'text-green-600' : 'text-blue-600'}`}>
                             {book.reading_status}
                           </span>
                         </div>
-                        <div className="w-full h-1.5 bg-black/5 rounded-full overflow-hidden">
-                          <div className={`h-full transition-all duration-1000 ${book.reading_status === ReadingStatus.FINISHED ? 'bg-green-500' : 'bg-black'}`} style={{ width: `${(book.current_page / book.total_pages) * 100}%` }}></div>
+                        <div className="w-full h-1 bg-black/5 rounded-full overflow-hidden">
+                          <div 
+                            className="h-full bg-black transition-all duration-1000" 
+                            style={{ width: `${(book.current_page / book.total_pages) * 100}%` }}
+                          ></div>
                         </div>
                       </div>
                     </div>
@@ -395,22 +360,28 @@ const App: React.FC = () => {
                 ))
               )}
 
+              {/* Recommendations Section */}
               {recommendations.length > 0 && (
                 <div className="pt-8">
-                   <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A] mb-4">Suggested Vibe</h3>
-                   <div className="space-y-3">
-                      {recommendations.slice(0, 3).map((rec, i) => (
-                        <div key={i} className="soft-card p-4 flex justify-between items-center bg-white/30 border border-black/5">
-                          <div className="max-w-[75%]">
-                            <h4 className="font-bold text-[11px] line-clamp-1">{rec.title}</h4>
-                            <p className="text-[9px] opacity-50 line-clamp-1">{rec.author}</p>
-                          </div>
-                          <a href={rec.link} target="_blank" className="w-8 h-8 rounded-full bg-white flex items-center justify-center shadow-sm active:scale-90 transition-transform">
-                             <Icons.ChevronRight />
-                          </a>
+                  <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A] mb-4">Curated Vibes</h3>
+                  <div className="space-y-4">
+                    {recommendations.map((rec, i) => (
+                      <a 
+                        key={i} 
+                        href={rec.link} 
+                        target="_blank" 
+                        rel="noopener noreferrer"
+                        className="soft-card p-4 block bg-white border border-black/5 hover:-translate-y-1 transition-all"
+                      >
+                        <div className="flex justify-between items-start mb-2">
+                          <h4 className="font-bold text-xs">{rec.title}</h4>
+                          <Icons.ChevronRight />
                         </div>
-                      ))}
-                   </div>
+                        <p className="text-[9px] font-bold text-[#71717A] uppercase mb-2">{rec.author}</p>
+                        <p className="text-[10px] text-black/60 line-clamp-2 leading-relaxed">{rec.blurb}</p>
+                      </a>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -418,253 +389,160 @@ const App: React.FC = () => {
         )}
 
         {activeTab === 'eBooks' && (
-          <div className="flex flex-col h-full relative">
-            <h2 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A] mb-4 shrink-0">Digital Library</h2>
-            <div className="relative mb-6 shrink-0 z-20">
-              <form onSubmit={handleSearch} className="flex space-x-2">
-                <input 
-                  type="text" 
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Type to see suggestions..."
-                  className="flex-1 bg-white rounded-2xl px-5 py-4 text-xs outline-none shadow-sm border border-black/5"
-                />
-                <button type="submit" className="w-14 h-14 bg-black text-white rounded-2xl flex items-center justify-center active:scale-95 transition-transform shadow-lg">
-                  <Icons.FileText />
-                </button>
-              </form>
-              
-              {/* SUGGESTIONS DROPDOWN */}
-              {suggestions.length > 0 && (
-                <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-[24px] shadow-xl border border-black/5 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
-                  <div className="px-4 py-2 bg-black/[0.02] border-b border-black/5">
-                    <span className="text-[8px] font-bold uppercase tracking-widest opacity-30">Quick Matches</span>
-                  </div>
-                  {suggestions.map((item, idx) => (
-                    <button 
-                      key={idx}
-                      onClick={() => addBook(item)}
-                      className="w-full text-left px-5 py-4 flex items-center space-x-3 active:bg-black/5 transition-colors border-b border-black/5 last:border-0"
-                    >
-                      <div className="w-8 h-10 bg-zinc-100 rounded overflow-hidden flex-shrink-0">
-                        <img src={item.high_res_cover_url} className="w-full h-full object-cover" />
-                      </div>
-                      <div className="overflow-hidden">
-                        <p className="text-xs font-bold truncate">{item.title}</p>
-                        <p className="text-[9px] font-bold opacity-40 uppercase truncate">{item.author}</p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex-1 overflow-y-auto shelf-scroll space-y-4 pb-32">
-              {searchResults.length === 0 && suggestions.length === 0 && !loading && (
-                <div className="soft-card p-12 border border-dashed border-black/5 flex flex-col items-center justify-center text-center opacity-30 bg-transparent shadow-none">
-                  <Icons.FileText />
-                  <p className="text-xs font-bold uppercase tracking-widest mt-4">Start typing to search global catalogs</p>
-                </div>
-              )}
-              {searchResults.map((item, i) => (
-                <div key={i} className="soft-card p-4 flex space-x-4 bg-white/60">
-                  <div className="w-14 h-20 bg-zinc-200 rounded-lg overflow-hidden flex-shrink-0 shadow-inner">
-                    <img src={item.high_res_cover_url} className="w-full h-full object-cover" />
-                  </div>
-                  <div className="flex-1 flex flex-col justify-between">
-                    <div>
-                      <h4 className="text-xs font-bold line-clamp-1">{item.title}</h4>
-                      <p className="text-[9px] opacity-40 font-bold uppercase">{item.author}</p>
-                    </div>
-                    <div className="flex space-x-2 mt-2">
-                      <button onClick={() => addBook(item)} className="flex-1 py-2 bg-black text-white text-[8px] font-bold uppercase tracking-widest rounded-lg">Add to Shelf</button>
-                      {item.preview_link && <a href={item.preview_link} target="_blank" className="flex-1 py-2 bg-white text-black border border-black/10 text-[8px] font-bold uppercase tracking-widest rounded-lg text-center">eBook</a>}
-                    </div>
-                  </div>
-                </div>
-              ))}
+          <div className="pt-4 h-full flex flex-col">
+            <form onSubmit={handleSearch} className="relative mb-6">
+              <input 
+                type="text" 
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search Library of Babel..."
+                className="w-full py-4 px-6 rounded-full bg-white shadow-sm border border-black/5 text-sm focus:outline-none focus:ring-2 focus:ring-black/5"
+              />
+              <button type="submit" className="absolute right-4 top-1/2 -translate-y-1/2 p-2">
+                <Icons.Plus />
+              </button>
+            </form>
+            
+            <div className="flex-1 overflow-y-auto pb-32 space-y-4">
+               {(searchResults.length > 0 ? searchResults : suggestions).map((book: any) => (
+                 <div key={book.book_id} className="soft-card p-4 flex items-center space-x-4 bg-white" onClick={() => addBook(book)}>
+                   <img src={book.high_res_cover_url} className="w-12 h-18 object-cover rounded shadow-sm" alt="" />
+                   <div>
+                     <h4 className="font-bold text-xs">{book.title}</h4>
+                     <p className="text-[10px] opacity-50 uppercase font-bold">{book.author}</p>
+                   </div>
+                 </div>
+               ))}
             </div>
           </div>
         )}
 
         {activeTab === 'Stats' && (
-          <div className="flex flex-col h-full space-y-6">
-            <h2 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A] mb-2 shrink-0">Statistics</h2>
-            <div className="grid grid-cols-2 gap-4">
-               <div className="soft-card p-6 flex flex-col items-center">
-                  <span className="text-4xl font-light tracking-tighter text-black">{books.length}</span>
-                  <span className="text-[9px] font-bold text-[#71717A] uppercase mt-1">Volumes</span>
-               </div>
-               <div className="soft-card p-6 flex flex-col items-center">
-                  <span className="text-4xl font-light tracking-tighter text-black">{books.filter(b => b.reading_status === ReadingStatus.FINISHED).length}</span>
-                  <span className="text-[9px] font-bold text-[#71717A] uppercase mt-1">Finished</span>
-               </div>
-            </div>
-            <div className="soft-card p-8 h-48 bg-white border border-black/5 flex items-end justify-between px-6">
-                {[30, 60, 45, 90, 60, 80, 50].map((h, i) => (
-                  <div key={i} className="w-2.5 bg-black rounded-full" style={{ height: `${h}%` }}></div>
-                ))}
-            </div>
-            <p className="text-[10px] text-center opacity-30 font-bold uppercase tracking-widest">Reading Aura Consistency</p>
-          </div>
-        )}
-
-        {activeTab === 'User' && (
-          <div className="flex flex-col h-full space-y-6">
-            <h2 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A] mb-2 shrink-0">Profile</h2>
-            <div className="soft-card p-8 flex flex-col items-center text-center">
-              <div className="w-24 h-24 bg-[#FFED4B] rounded-full flex items-center justify-center mb-6 shadow-xl border-4 border-white">
-                <span className="text-4xl font-black">G</span>
-              </div>
-              <h4 className="text-xl font-bold">Guest Curator</h4>
-              <p className="text-[8px] font-bold uppercase tracking-[0.2em] bg-black text-white px-3 py-1 rounded-full mt-4">Active Local Session</p>
-            </div>
+          <div className="pt-4 h-full flex flex-col">
+             <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A] mb-8">Reading Achievement</h3>
+             <div className="soft-card p-10 flex flex-col items-center bg-black text-white rounded-[40px]">
+                <div className="w-24 h-24 bg-[#FFED4B] rounded-full flex items-center justify-center mb-6 text-black shadow-lg">
+                   <Icons.Award />
+                </div>
+                <h4 className="text-4xl font-black mb-2">{user?.total_books_read || 0}</h4>
+                <p className="text-[10px] font-bold uppercase tracking-widest opacity-60">Volumes Completed</p>
+             </div>
           </div>
         )}
       </main>
 
-      {/* REFINED NAVIGATION BAR (5 ITEMS) */}
-      <nav className="h-28 glass-blur border-t border-black/5 flex items-center justify-around px-2 shrink-0 pb-6 relative">
-        {navItems.map((item) => {
-          const isActive = activeTab === item.id;
-          const isScan = item.id === 'Scan';
-          const IconComp = item.icon;
-          return (
+      {/* NAVIGATION BAR */}
+      <nav className="fixed bottom-0 left-0 right-0 px-6 pb-10 pt-4 bg-gradient-to-t from-[#F3F3EF] via-[#F3F3EF] to-transparent pointer-events-none">
+        <div className="max-w-md mx-auto h-20 bg-black rounded-[32px] shadow-2xl flex items-center justify-around px-4 pointer-events-auto">
+          {navItems.map(item => (
             <button 
               key={item.id} 
-              onClick={() => handleTabClick(item.id)} 
-              className={`relative flex flex-col items-center justify-center w-14 transition-colors duration-300 ${isActive ? 'text-black' : 'text-black/20'}`}
+              onClick={() => handleTabClick(item.id)}
+              className={`flex flex-col items-center justify-center space-y-1 transition-all duration-300 ${activeTab === item.id ? 'text-[#FFED4B] scale-110' : 'text-white/40 hover:text-white'}`}
             >
-              <div 
-                className={`
-                  w-11 h-11 flex items-center justify-center rounded-2xl mb-1 transition-all duration-300 ease-in-out
-                  ${isScan ? 'bg-[#FFED4B] text-black shadow-lg scale-110 -translate-y-1' : (isActive ? 'bg-white shadow-md border border-black/5' : 'hover:bg-black/5')}
-                `}
-              >
-                <IconComp />
-              </div>
-              <span className={`
-                nav-text transition-opacity duration-300
-                ${isActive && !isScan ? 'opacity-100 font-black' : (isScan ? 'opacity-100 text-black/40' : 'opacity-0')}
-              `}>
-                {item.label}
-              </span>
-              {isActive && !isScan && (
-                <div className="absolute -bottom-1 w-1 h-1 bg-black rounded-full"></div>
-              )}
+              <item.icon />
+              <span className="text-[7px] font-black uppercase tracking-widest">{item.label}</span>
             </button>
-          );
-        })}
+          ))}
+        </div>
       </nav>
 
       {/* CAMERA OVERLAY */}
       {isCameraOpen && (
-        <div className="fixed inset-0 z-[60] bg-[#F3F3EF] flex flex-col p-6 animate-in fade-in duration-300">
-          <header className="flex justify-between items-center mb-8 shrink-0">
-            <button onClick={closeCamera} className="px-4 py-2 bg-white rounded-full text-[10px] font-bold uppercase tracking-widest shadow-sm border border-black/5">Abort</button>
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[#71717A]">Align Cover Page</span>
-            <div className="w-12"></div>
-          </header>
-          <div className="flex-1 bg-black rounded-[48px] overflow-hidden shadow-2xl relative">
-            <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover opacity-95"></video>
-            <div className="absolute inset-8 border-2 border-white/20 rounded-[36px] pointer-events-none">
-              <div className="absolute top-1/2 left-0 w-full h-px bg-white/5"></div>
-              <div className="absolute top-0 left-1/2 w-px h-full bg-white/5"></div>
+        <div className="fixed inset-0 z-[100] bg-black flex flex-col">
+          <div className="flex-1 relative">
+            <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
+            <div className="absolute inset-0 border-[40px] border-black/40 flex items-center justify-center">
+              <div className="w-64 h-96 border-2 border-[#FFED4B] rounded-2xl shadow-[0_0_0_1000px_rgba(0,0,0,0.5)]"></div>
             </div>
           </div>
-          <div className="h-40 flex items-center justify-center shrink-0">
-            <button onClick={scanCover} className="w-20 h-20 bg-white rounded-full p-2 shadow-2xl active:scale-95 transition-transform">
-               <div className="w-full h-full border-4 border-black rounded-full flex items-center justify-center bg-black/5">
-                  <div className="w-4 h-4 bg-black rounded-full shadow-inner"></div>
-               </div>
+          <div className="h-40 bg-black flex items-center justify-around px-10 shrink-0">
+            <button onClick={closeCamera} className="text-white/50 font-bold uppercase text-[10px] tracking-widest">Cancel</button>
+            <button onClick={scanCover} className="w-20 h-20 bg-white rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-transform border-4 border-white/20">
+              <div className="w-16 h-16 rounded-full border-2 border-black"></div>
             </button>
+            <div className="w-10"></div>
           </div>
         </div>
       )}
 
-      {/* BOOK DETAIL MODAL */}
+      {/* DETAIL DRAWER */}
       {isDetailOpen && selectedBook && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm transition-opacity duration-300">
-          <div className="w-full max-w-md bg-[#FDFDFB] rounded-t-[48px] p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-[150] flex items-end">
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setIsDetailOpen(false)}></div>
+          <div className="relative w-full max-w-2xl mx-auto bg-white rounded-t-[44px] shadow-2xl p-8 max-h-[90vh] overflow-y-auto animate-in slide-in-from-bottom duration-500">
             <div className="w-12 h-1.5 bg-black/10 rounded-full mx-auto mb-8"></div>
             <div className="flex space-x-6 mb-8">
-              <div className="w-28 h-40 rounded-2xl overflow-hidden shadow-lg shrink-0 relative">
-                <img src={selectedBook.high_res_cover_url} className="w-full h-full object-cover" />
+              <div className="w-32 h-48 rounded-2xl overflow-hidden shadow-xl relative shrink-0 bg-[#EBEDE4]">
+                <img src={selectedBook.high_res_cover_url} className="w-full h-full object-cover" alt="" />
                 <BookmarkOverlay style={selectedBook.custom_bookmark_style} />
               </div>
-              <div className="flex-grow pt-2">
-                <h2 className="text-xl font-bold leading-tight mb-1">{selectedBook.title}</h2>
-                <p className="text-xs font-bold text-[#71717A] uppercase tracking-widest mb-4">{selectedBook.author}</p>
-                <div className="flex flex-wrap gap-2">
-                   <span className="px-3 py-1 bg-[#F3F3EF] rounded-full text-[9px] font-bold uppercase text-[#71717A] border border-black/5">{selectedBook.genre}</span>
-                   <span className={`px-3 py-1 rounded-full text-[9px] font-bold uppercase ${selectedBook.reading_status === ReadingStatus.FINISHED ? 'bg-green-100 text-green-700' : 'bg-black text-white'}`}>
-                     {selectedBook.reading_status}
-                   </span>
+              <div className="flex-1">
+                <div className="flex justify-between items-start">
+                  <div>
+                    <h2 className="text-2xl font-black leading-tight mb-1">{selectedBook.title}</h2>
+                    <p className="text-sm font-bold text-[#71717A] uppercase tracking-wide">{selectedBook.author}</p>
+                  </div>
+                  <button onClick={() => deleteBook(selectedBook.id)} className="p-3 bg-red-50 text-red-500 rounded-full">
+                    <Icons.Trash />
+                  </button>
+                </div>
+                <div className="mt-6 flex flex-wrap gap-2">
+                   <span className="px-3 py-1 bg-[#EBEDE4] rounded-full text-[9px] font-black uppercase tracking-widest">{selectedBook.genre}</span>
+                   <span className="px-3 py-1 bg-[#FFED4B]/20 text-[#1A1A1B] rounded-full text-[9px] font-black uppercase tracking-widest">{selectedBook.total_pages} Pages</span>
                 </div>
               </div>
             </div>
-            <div className="space-y-8 mb-10">
-              <div className="soft-card p-6 bg-[#F3F3EF]/50">
-                <div className="flex justify-between items-center mb-4">
-                  <h4 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A]">Reading Progress</h4>
-                  <span className="text-sm font-black">{selectedBook.current_page} / {selectedBook.total_pages}</span>
+            
+            <div className="space-y-6 mb-10">
+              <p className="text-sm leading-relaxed text-black/70 italic">"{selectedBook.description || 'No description provided.'}"</p>
+              
+              <div className="flex items-center justify-between p-6 bg-[#FDFDFB] border border-black/5 rounded-[32px] soft-widget">
+                <div>
+                   <p className="text-[10px] font-bold text-[#71717A] uppercase tracking-widest mb-1">Aura Design</p>
+                   <p className="text-xs font-black">{selectedBook.custom_bookmark_style}</p>
                 </div>
-                <input 
-                  type="range" 
-                  min="0" 
-                  max={selectedBook.total_pages} 
-                  value={selectedBook.current_page}
-                  onChange={(e) => updateBook({ current_page: parseInt(e.target.value) })}
-                  className="w-full h-2 bg-black/5 rounded-full appearance-none cursor-pointer accent-black"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
                 <button 
                   onClick={() => setIsBookmarkModalOpen(true)}
-                  className="soft-card p-4 flex flex-col items-center justify-center space-y-2 border border-black/5 bg-white"
+                  className="px-6 py-3 bg-black text-white rounded-full text-[9px] font-bold uppercase tracking-widest active:scale-95 transition-transform"
                 >
-                  <span className="text-[10px] font-bold uppercase opacity-40">Style</span>
-                  <span className="text-xs font-bold">Custom Bookmark</span>
+                  Change Style
                 </button>
-                {selectedBook.preview_link ? (
-                  <a href={selectedBook.preview_link} target="_blank" className="soft-card p-4 flex flex-col items-center justify-center space-y-2 border border-black/5 bg-black text-white">
-                    <span className="text-[10px] font-bold uppercase opacity-60">Digital</span>
-                    <span className="text-xs font-bold">Read eBook</span>
-                  </a>
-                ) : (
-                  <div className="soft-card p-4 flex flex-col items-center justify-center space-y-2 opacity-30 bg-zinc-100 border border-black/5">
-                    <span className="text-[10px] font-bold uppercase">Digital</span>
-                    <span className="text-xs font-bold">No eBook Found</span>
-                  </div>
-                )}
               </div>
             </div>
-            <div className="flex space-x-4">
-               <button onClick={() => setIsDetailOpen(false)} className="flex-1 py-4 bg-[#F3F3EF] text-black rounded-full text-[10px] font-bold tracking-widest uppercase">Done</button>
-              <button onClick={() => deleteBook(selectedBook.id)} className="w-14 h-14 bg-red-50 text-red-500 rounded-full flex items-center justify-center"><Icons.Trash /></button>
-            </div>
+
+            {selectedBook.preview_link && (
+               <a 
+                 href={selectedBook.preview_link} 
+                 target="_blank" 
+                 rel="noopener noreferrer" 
+                 className="block w-full py-4 bg-[#FFED4B] text-center text-black rounded-full text-[10px] font-bold uppercase tracking-widest shadow-lg mb-8"
+               >
+                 Open Digital Preview
+               </a>
+            )}
           </div>
         </div>
       )}
 
       <BookmarkModal 
         isOpen={isBookmarkModalOpen} 
+        onClose={() => setIsBookmarkModalOpen(false)} 
         currentStyle={selectedBook?.custom_bookmark_style || BookmarkStyle.NONE}
-        onSelect={s => { updateBook({ custom_bookmark_style: s }); setIsBookmarkModalOpen(false); }}
-        onClose={() => setIsBookmarkModalOpen(false)}
+        onSelect={(style) => {
+          updateBook({ custom_bookmark_style: style });
+          setIsBookmarkModalOpen(false);
+        }}
       />
 
       {loading && (
-        <div className="fixed inset-0 z-[100] bg-[#F3F3EF]/95 backdrop-blur-md flex flex-col items-center justify-center">
-          <div className="relative w-24 h-24 mb-10">
-             <div className="absolute inset-10 bg-black rounded-full flex items-center justify-center shadow-lg">
-                <div className="w-1.5 h-1.5 bg-white rounded-full"></div>
-             </div>
-          </div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.4em] text-[#71717A]">Syncing Global Data</p>
+        <div className="fixed inset-0 z-[200] bg-white/80 backdrop-blur-md flex flex-col items-center justify-center">
+          <div className="w-16 h-16 border-4 border-black/5 border-t-black rounded-full animate-spin"></div>
+          <p className="mt-6 text-[10px] font-bold uppercase tracking-[0.3em] animate-pulse">Consulting the Archives...</p>
         </div>
       )}
-      <canvas ref={canvasRef} className="hidden" width="640" height="480"></canvas>
+
+      <canvas ref={canvasRef} width="640" height="480" className="hidden" />
     </div>
   );
 };
