@@ -64,15 +64,26 @@ const Icons = {
       <path d="M17.5 19c.5 0 1-.5 1-1s-.5-1-1-1a3 3 0 0 0-3-3 3 3 0 0 0-3 3c0 .5.5 1 1 1" />
       <path d="M12 10V3" /><path d="M16 7l-4-4-4 4" />
     </svg>
+  ),
+  Phone: () => (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
+      <line x1="12" y1="18" x2="12" y2="18" />
+    </svg>
+  ),
+  Edit: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+    </svg>
   )
 };
 
-const Logo = () => (
-  <div className="flex items-center space-x-2">
-    <div className="w-8 h-8 flex items-center justify-center bg-black rounded-xl shadow-lg">
-      <div className="w-1.5 h-4 bg-[#FFED4B] rounded-full"></div>
+const LogoHorizontal = ({ size = "small" }: { size?: "small" | "large" }) => (
+  <div className={`flex items-center ${size === 'large' ? 'space-x-4' : 'space-x-2'}`}>
+    <div className={`${size === 'large' ? 'w-12 h-12' : 'w-8 h-8'} flex items-center justify-center bg-black rounded-[25%] shadow-lg`}>
+      <div className={`${size === 'large' ? 'w-2 h-6' : 'w-1.5 h-4'} bg-[#FFED4B] rounded-full`}></div>
     </div>
-    <span className="text-lg font-bold tracking-tighter uppercase text-black">BookMarked</span>
+    <span className={`${size === 'large' ? 'text-3xl' : 'text-lg'} font-black tracking-tighter uppercase text-black`}>BookMarked</span>
   </div>
 );
 
@@ -85,8 +96,19 @@ const navItems = [
 ];
 
 const App: React.FC = () => {
-  const [books, setBooks] = useState<Book[]>([]);
+  // Navigation & Flow State
+  const [currentView, setCurrentView] = useState<'splash' | 'login' | 'username' | 'app'>('splash');
+  const [loginStep, setLoginStep] = useState<'options' | 'google-auth' | 'phone' | 'otp'>('options');
+  
+  // User Data State
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [otp, setOtp] = useState('');
+  const [tempUsername, setTempUsername] = useState('');
+  
+  // App Content State
+  const [books, setBooks] = useState<Book[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('Shelf');
   const [isCameraOpen, setIsCameraOpen] = useState(false);
@@ -99,14 +121,32 @@ const App: React.FC = () => {
   const [suggestions, setSuggestions] = useState<any[]>([]);
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
-  
-  // New detail view states
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [editNameValue, setEditNameValue] = useState('');
   const [detailMode, setDetailMode] = useState<'About' | 'Style' | 'Progress'>('Progress');
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const searchTimeoutRef = useRef<number | null>(null);
 
+  // 1. Splash Animation Logic
+  useEffect(() => {
+    const splashTimeout = setTimeout(() => {
+      const savedUser = localStorage.getItem('bm_user');
+      if (savedUser) {
+        const parsedUser = JSON.parse(savedUser);
+        setUser(parsedUser);
+        setIsAuthenticated(true);
+        setCurrentView('app');
+        setEditNameValue(parsedUser.display_name);
+      } else {
+        setCurrentView('login');
+      }
+    }, 2500); // 2.5s for splash
+    return () => clearTimeout(splashTimeout);
+  }, []);
+
+  // 2. Load Book Data
   useEffect(() => {
     let guestId = localStorage.getItem('bm_guest_id');
     if (!guestId) {
@@ -116,32 +156,28 @@ const App: React.FC = () => {
     const savedBooksStr = localStorage.getItem(`bm_books_${guestId}`);
     const savedBooks = savedBooksStr ? JSON.parse(savedBooksStr) : [];
     setBooks(savedBooks);
-    setUser({ 
-      display_name: 'Guest Curator', 
-      account_created_date: Date.now(), 
-      total_books_read: savedBooks.filter((b: Book) => b.reading_status === ReadingStatus.FINISHED).length 
-    });
   }, []);
 
+  // 3. Sync State Persistence
   useEffect(() => {
+    if (!isAuthenticated || !user) return;
     const guestId = localStorage.getItem('bm_guest_id');
     if (!guestId) return;
+    
     setIsSyncing(true);
     localStorage.setItem(`bm_books_${guestId}`, JSON.stringify(books));
+    localStorage.setItem('bm_user', JSON.stringify(user));
     const timeout = setTimeout(() => setIsSyncing(false), 800);
     
-    // Update user stats
-    const finishedCount = books.filter(b => b.reading_status === ReadingStatus.FINISHED).length;
-    setUser(prev => prev ? { ...prev, total_books_read: finishedCount } : null);
-
     if (books.length > 0) {
       const genres: string[] = Array.from(new Set(books.map(b => b.genre)));
       const titles: string[] = books.map(b => b.title).slice(-3);
       getVibeSuggestions(genres, titles).then(setRecommendations).catch(console.warn);
     }
     return () => clearTimeout(timeout);
-  }, [books]);
+  }, [books, user, isAuthenticated]);
 
+  // 4. Global Search Logic
   useEffect(() => {
     if (activeTab !== 'Search') return;
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
@@ -162,14 +198,63 @@ const App: React.FC = () => {
     };
   }, [searchQuery, activeTab]);
 
-  const handleTabClick = (tabId: string) => {
-    if (tabId === 'Scan') {
-      openCamera();
-    } else {
-      setActiveTab(tabId);
-    }
+  // Auth Handlers
+  const handleGoogleSelect = (account: { name: string, email: string }) => {
+    setLoading(true);
+    setTimeout(() => {
+      setTempUsername(account.name);
+      setLoading(false);
+      setCurrentView('username');
+    }, 1200);
   };
 
+  const handlePhoneSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (phoneNumber.length < 8) return;
+    setLoading(true);
+    setTimeout(() => {
+      setLoading(false);
+      setLoginStep('otp');
+    }, 1500);
+  };
+
+  const handleOtpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otp.length < 4) return;
+    setLoading(true);
+    setTimeout(() => {
+      setLoading(false);
+      setCurrentView('username');
+    }, 1000);
+  };
+
+  const handleUsernameFinalize = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tempUsername.trim()) return;
+    setLoading(true);
+    setTimeout(() => {
+      const newUser: UserProfile = {
+        display_name: tempUsername.trim(),
+        phone_number: phoneNumber || undefined,
+        account_created_date: Date.now(),
+        total_books_read: books.filter(b => b.reading_status === ReadingStatus.FINISHED).length
+      };
+      setUser(newUser);
+      setEditNameValue(newUser.display_name);
+      setIsAuthenticated(true);
+      setCurrentView('app');
+      setLoading(false);
+    }, 1000);
+  };
+
+  const handleNameSave = () => {
+    if (!user) return;
+    const updatedUser = { ...user, display_name: editNameValue };
+    setUser(updatedUser);
+    setIsEditingName(false);
+  };
+
+  // App Functionality Handlers
   const openCamera = async () => {
     try {
       const constraints = { 
@@ -211,7 +296,6 @@ const App: React.FC = () => {
             description: data.description,
             preview_link: data.preview_link
           });
-          // After scan, immediately open customize mode
           setSelectedBook(newBook);
           setDetailMode('Style');
           setIsDetailOpen(true);
@@ -247,38 +331,19 @@ const App: React.FC = () => {
     return b;
   };
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) return;
-    setLoading(true);
-    setSuggestions([]);
-    try {
-      const res = await searchBooks(searchQuery);
-      setSearchResults(res);
-    } catch (e) {
-      alert("Search failed.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const updateBook = (updates: Partial<Book>) => {
     if (!selectedBook) return;
-
     const merged = { ...selectedBook, ...updates };
-    
-    // Auto-update status based on progress
     if (updates.current_page !== undefined || updates.total_pages !== undefined) {
       if (merged.current_page >= merged.total_pages) {
         merged.reading_status = ReadingStatus.FINISHED;
-        merged.current_page = merged.total_pages; // cap at max
+        merged.current_page = merged.total_pages;
       } else if (merged.current_page > 0) {
         merged.reading_status = ReadingStatus.CURRENTLY_READING;
       } else {
         merged.reading_status = ReadingStatus.TO_READ;
       }
     }
-
     const newBooks = books.map(b => b.id === selectedBook.id ? merged : b);
     setBooks(newBooks);
     setSelectedBook(merged);
@@ -299,17 +364,216 @@ const App: React.FC = () => {
     }
   };
 
+  // Added handleSearch to handle manual search form submission
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+    setLoading(true);
+    try {
+      const results = await searchBooks(searchQuery);
+      setSearchResults(results);
+    } catch (e) {
+      console.warn("Search failed", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Added handleTabClick to manage navigation and special actions like Scan
+  const handleTabClick = (id: string) => {
+    if (id === 'Scan') {
+      openCamera();
+    } else {
+      setActiveTab(id);
+      // Clear results when navigating away or back to search to refresh state
+      if (id !== 'Search') {
+        setSearchResults([]);
+      }
+    }
+  };
+
+  // --- RENDERING VIEWS ---
+
+  if (currentView === 'splash') {
+    return (
+      <div className="flex flex-col h-screen bg-[#F3F3EF] items-center justify-center p-8 overflow-hidden">
+        <div className="animate-in fade-in zoom-in duration-1000 flex flex-col items-center">
+          <div className="w-24 h-24 bg-black rounded-[28px] shadow-2xl flex items-center justify-center mb-6">
+            <div className="w-4 h-12 bg-[#FFED4B] rounded-full animate-pulse"></div>
+          </div>
+          <h1 className="text-4xl font-black tracking-tighter uppercase text-black">BookMarked</h1>
+          <div className="mt-4 w-48 h-1 bg-black/5 rounded-full overflow-hidden">
+            <div className="h-full bg-black animate-[progress_2s_ease-in-out]"></div>
+          </div>
+        </div>
+        <style>{`
+          @keyframes progress {
+            0% { width: 0%; }
+            100% { width: 100%; }
+          }
+        `}</style>
+      </div>
+    );
+  }
+
+  if (currentView === 'login') {
+    return (
+      <div className="flex flex-col h-screen bg-[#F3F3EF] items-center justify-center p-8 overflow-hidden relative">
+        <div className="absolute top-[-5%] right-[-5%] w-80 h-80 bg-[#FFED4B] rounded-full filter blur-[120px] opacity-10"></div>
+        <div className="z-10 w-full max-w-sm flex flex-col items-center">
+          <div className="mb-12 animate-in slide-in-from-bottom duration-700">
+             <LogoHorizontal size="large" />
+          </div>
+
+          <div className="w-full liquid-glass rounded-[48px] p-8 shadow-2xl border border-white/50 backdrop-blur-3xl min-h-[340px] flex flex-col">
+            {loginStep === 'options' && (
+              <div className="flex flex-col space-y-4 animate-in fade-in duration-500">
+                <h3 className="text-[10px] font-black uppercase tracking-[0.3em] text-center mb-6 text-black/40">Secure Access</h3>
+                <button 
+                  onClick={() => setLoginStep('google-auth')}
+                  className="w-full flex items-center justify-center space-x-3 bg-white text-black py-5 rounded-full shadow-sm border border-black/5 active:scale-95 transition-all font-bold text-[10px] uppercase tracking-widest"
+                >
+                  <svg width="20" height="20" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24s.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                  <span>Sign in with Google</span>
+                </button>
+                <button 
+                  onClick={() => setLoginStep('phone')}
+                  className="w-full flex items-center justify-center space-x-3 bg-black text-white py-5 rounded-full shadow-lg active:scale-95 transition-all font-bold text-[10px] uppercase tracking-widest"
+                >
+                  <Icons.Phone />
+                  <span>Use Phone Number</span>
+                </button>
+              </div>
+            )}
+
+            {loginStep === 'google-auth' && (
+              <div className="flex flex-col space-y-4 animate-in slide-in-from-right duration-500">
+                <h3 className="text-[10px] font-black uppercase tracking-widest mb-6 text-center">Select Account</h3>
+                {[
+                  { name: 'Alex Rivers', email: 'alex.r@gmail.com' },
+                  { name: 'Jamie Thorne', email: 'j.thorne@work.com' }
+                ].map((account, idx) => (
+                  <button 
+                    key={idx}
+                    onClick={() => handleGoogleSelect(account)}
+                    className="flex items-center space-x-4 p-4 rounded-3xl bg-white/50 border border-black/5 hover:bg-white active:scale-95 transition-all"
+                  >
+                    <div className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center text-white font-black text-xs">{account.name.charAt(0)}</div>
+                    <div className="text-left">
+                      <p className="text-xs font-bold">{account.name}</p>
+                      <p className="text-[9px] opacity-40">{account.email}</p>
+                    </div>
+                  </button>
+                ))}
+                <button onClick={() => setLoginStep('options')} className="text-[9px] font-black uppercase tracking-widest text-center mt-4 opacity-30">Cancel</button>
+              </div>
+            )}
+
+            {loginStep === 'phone' && (
+              <form onSubmit={handlePhoneSubmit} className="flex flex-col space-y-6 animate-in slide-in-from-right duration-500">
+                <div className="flex flex-col space-y-2">
+                  <label className="text-[9px] font-black uppercase tracking-widest text-black/30 px-2">Phone Number</label>
+                  <input 
+                    autoFocus
+                    type="tel" 
+                    placeholder="+1 (000) 000-0000"
+                    value={phoneNumber}
+                    onChange={(e) => setPhoneNumber(e.target.value)}
+                    className="w-full bg-white px-6 py-4 rounded-3xl text-sm font-bold border border-black/5 outline-none focus:ring-2 focus:ring-black/5"
+                  />
+                </div>
+                <div className="flex space-x-3">
+                  <button type="button" onClick={() => setLoginStep('options')} className="p-4 rounded-full bg-black/5 text-black"><Icons.ChevronRight className="rotate-180" /></button>
+                  <button type="submit" className="flex-1 bg-black text-white py-4 rounded-full font-bold text-[10px] uppercase tracking-widest shadow-lg">Send OTP</button>
+                </div>
+              </form>
+            )}
+
+            {loginStep === 'otp' && (
+              <form onSubmit={handleOtpSubmit} className="flex flex-col space-y-6 animate-in slide-in-from-right duration-500">
+                <div className="text-center">
+                  <h4 className="text-[10px] font-black uppercase tracking-widest mb-1">Verify Device</h4>
+                  <p className="text-[9px] text-black/40 font-bold uppercase tracking-tighter">Enter the 4-digit code sent to your mobile</p>
+                </div>
+                <div className="flex justify-center space-x-2">
+                  <input 
+                    autoFocus
+                    type="number" 
+                    placeholder="0000"
+                    maxLength={4}
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    className="w-40 bg-white text-center py-4 rounded-3xl text-2xl font-black border border-black/5 outline-none tracking-[0.5em]"
+                  />
+                </div>
+                <button type="submit" className="w-full bg-black text-white py-4 rounded-full font-bold text-[10px] uppercase tracking-widest shadow-lg">Verify & Proceed</button>
+                <button type="button" onClick={() => setLoginStep('phone')} className="text-[8px] font-black uppercase tracking-widest text-black/20 text-center">Wrong number?</button>
+              </form>
+            )}
+          </div>
+          
+          <p className="mt-12 text-[8px] font-bold text-black/10 uppercase tracking-[0.5em] text-center max-w-[200px] leading-loose">
+            Curated Archives for Modern Readers.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (currentView === 'username') {
+    return (
+      <div className="flex flex-col h-screen bg-[#F3F3EF] items-center justify-center p-8 overflow-hidden relative">
+        <div className="absolute inset-0 flex items-center justify-center opacity-[0.03] pointer-events-none">
+          <LogoHorizontal size="large" />
+        </div>
+        
+        <div className="z-10 w-full max-w-sm flex flex-col items-center">
+          <div className="mb-12">
+            <h2 className="text-2xl font-black uppercase tracking-tight text-center">Choose your handle</h2>
+            <p className="text-[10px] font-bold text-black/30 uppercase tracking-widest mt-2 text-center">This will be your curator ID</p>
+          </div>
+
+          <form onSubmit={handleUsernameFinalize} className="w-full liquid-glass rounded-[48px] p-8 shadow-2xl border border-white/50 backdrop-blur-3xl animate-in fade-in duration-500">
+            <div className="flex flex-col space-y-8">
+              <div className="flex flex-col space-y-2">
+                <label className="text-[9px] font-black uppercase tracking-widest text-black/30 px-4">Desired Alias</label>
+                <input 
+                  autoFocus
+                  type="text" 
+                  placeholder="e.g. bibliophile_01"
+                  value={tempUsername}
+                  onChange={(e) => setTempUsername(e.target.value)}
+                  className="w-full bg-white px-6 py-5 rounded-[32px] text-lg font-black border border-black/5 outline-none focus:ring-4 focus:ring-black/5"
+                />
+              </div>
+              <button 
+                type="submit" 
+                className="w-full bg-black text-white py-6 rounded-full font-bold text-[11px] uppercase tracking-widest shadow-xl active:scale-95 transition-all"
+              >
+                Complete Setup
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // --- MAIN APP RENDER ---
+
   return (
     <div className="flex flex-col h-screen bg-[#F3F3EF] text-[#1A1A1B] overflow-hidden">
       <header className="px-6 pt-12 pb-6 flex justify-between items-center shrink-0">
-        <Logo />
+        <LogoHorizontal />
         <div className="flex items-center space-x-3">
           <div className={`flex items-center space-x-1 px-2 py-1 rounded-full transition-all duration-300 ${isSyncing ? 'bg-black text-white' : 'bg-transparent text-black/40'}`}>
             <Icons.Cloud />
             <span className="text-[8px] font-bold uppercase tracking-tighter">{isSyncing ? 'Syncing' : 'Saved'}</span>
           </div>
-          <button onClick={() => setActiveTab('User')} className="w-10 h-10 bg-white rounded-full shadow-sm flex items-center justify-center border border-black/5 active:scale-95 transition-transform overflow-hidden">
-             <div className="w-full h-full bg-[#FFED4B] flex items-center justify-center font-black text-xs">G</div>
+          <button onClick={() => setActiveTab('User')} className="w-10 h-10 bg-white rounded-full shadow-sm flex items-center justify-center border border-black/5 active:scale-95 transition-transform overflow-hidden relative group">
+             <div className="w-full h-full bg-[#FFED4B] flex items-center justify-center font-black text-xs">
+               {user?.display_name.charAt(0).toUpperCase()}
+             </div>
           </button>
         </div>
       </header>
@@ -319,10 +583,9 @@ const App: React.FC = () => {
           <div className="flex flex-col h-full">
             <div className="flex justify-between items-baseline mb-3 shrink-0">
               <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A]">The Virtual Rack</h3>
-              <span className="text-[9px] font-bold opacity-30 tracking-tight uppercase">Scroll for archives</span>
+              <span className="text-[9px] font-bold opacity-30 tracking-tight uppercase">Curated Archives</span>
             </div>
 
-            {/* ENHANCED BOOK RACK SHELF */}
             <div className="relative mb-10 shrink-0">
               <div className="absolute inset-0 bg-gradient-to-b from-black/[0.03] to-transparent rounded-[40px] pointer-events-none"></div>
               
@@ -404,7 +667,6 @@ const App: React.FC = () => {
                 ))
               )}
 
-              {/* Recommendations Section */}
               {recommendations.length > 0 && (
                 <div className="pt-8">
                   <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#71717A] mb-4">Curated Vibes</h3>
@@ -495,27 +757,58 @@ const App: React.FC = () => {
         )}
 
         {activeTab === 'User' && (
-          <div className="pt-4 h-full flex flex-col items-center text-center">
-             <div className="w-24 h-24 rounded-full bg-[#FFED4B] flex items-center justify-center text-3xl font-black mb-6 shadow-md">G</div>
-             <h2 className="text-2xl font-black mb-2">{user?.display_name}</h2>
-             <p className="text-xs font-bold text-[#71717A] uppercase tracking-widest">Curator of the Void</p>
+          <div className="pt-4 h-full flex flex-col items-center text-center overflow-y-auto shelf-scroll">
+             <div className="w-24 h-24 rounded-full bg-[#FFED4B] flex items-center justify-center text-3xl font-black mb-6 shadow-lg border-4 border-white">
+               {user?.display_name?.charAt(0).toUpperCase() || '?'}
+             </div>
+             
+             {isEditingName ? (
+               <div className="flex flex-col items-center space-y-4 animate-in fade-in duration-300">
+                  <input 
+                    autoFocus
+                    type="text"
+                    value={editNameValue}
+                    onChange={(e) => setEditNameValue(e.target.value)}
+                    className="text-2xl font-black text-center bg-transparent border-b-2 border-black outline-none px-4 py-1"
+                  />
+                  <div className="flex space-x-2">
+                    <button onClick={handleNameSave} className="px-6 py-2 bg-black text-white rounded-full text-[9px] font-bold uppercase tracking-widest">Save</button>
+                    <button onClick={() => { setIsEditingName(false); setEditNameValue(user?.display_name || ''); }} className="px-6 py-2 bg-black/5 text-black rounded-full text-[9px] font-bold uppercase tracking-widest">Cancel</button>
+                  </div>
+               </div>
+             ) : (
+               <div className="group cursor-pointer" onClick={() => setIsEditingName(true)}>
+                  <div className="flex items-center justify-center space-x-2">
+                    <h2 className="text-2xl font-black">{user?.display_name}</h2>
+                    <Icons.Edit />
+                  </div>
+                  <p className="text-xs font-bold text-[#71717A] uppercase tracking-widest mt-1">Curator of the Void</p>
+               </div>
+             )}
              
              <div className="w-full mt-12 space-y-4">
-                <button className="soft-card w-full py-5 px-8 flex justify-between items-center text-left bg-white font-bold text-xs uppercase tracking-widest">
-                   Account Settings <Icons.ChevronRight />
+                <div className="soft-card p-6 bg-white flex flex-col text-left space-y-2">
+                   <label className="text-[8px] font-black uppercase tracking-widest text-black/30">Authenticated Contact</label>
+                   <p className="text-xs font-bold">{user?.phone_number || 'Linked with Account'}</p>
+                </div>
+
+                <button className="soft-card w-full py-5 px-8 flex justify-between items-center text-left bg-white font-bold text-xs uppercase tracking-widest active:scale-95 transition-all">
+                   Network & Friends <Icons.ChevronRight />
                 </button>
-                <button className="soft-card w-full py-5 px-8 flex justify-between items-center text-left bg-white font-bold text-xs uppercase tracking-widest">
-                   Privacy Policy <Icons.ChevronRight />
+                <button 
+                  onClick={() => { localStorage.removeItem('bm_user'); window.location.reload(); }}
+                  className="soft-card w-full py-5 px-8 flex justify-between items-center text-left bg-red-50 text-red-500 font-bold text-xs uppercase tracking-widest active:scale-95 transition-all"
+                >
+                   Sign Out <Icons.Trash />
                 </button>
              </div>
+             <div className="h-32"></div>
           </div>
         )}
       </main>
 
-      {/* LIQUID GLASS NAVIGATION BAR */}
       <nav className="fixed bottom-0 left-0 right-0 px-6 pb-12 pt-4 flex justify-center z-[50] pointer-events-none">
         <div className="w-full max-w-[340px] h-18 liquid-glass rounded-full flex items-center justify-around px-2 pointer-events-auto relative overflow-hidden py-2">
-          {/* Animated Blob for Active Indicator */}
           <div 
             className="absolute h-10 w-10 active-liquid-blob rounded-full"
             style={{ 
@@ -537,33 +830,12 @@ const App: React.FC = () => {
         </div>
       </nav>
 
-      {/* CAMERA OVERLAY */}
-      {isCameraOpen && (
-        <div className="fixed inset-0 z-[100] bg-black flex flex-col">
-          <div className="flex-1 relative">
-            <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
-            <div className="absolute inset-0 border-[40px] border-black/40 flex items-center justify-center">
-              <div className="w-64 h-96 border-2 border-[#FFED4B] rounded-2xl shadow-[0_0_0_1000px_rgba(0,0,0,0.5)]"></div>
-            </div>
-          </div>
-          <div className="h-40 bg-black flex items-center justify-around px-10 shrink-0">
-            <button onClick={closeCamera} className="text-white/50 font-bold uppercase text-[10px] tracking-widest">Cancel</button>
-            <button onClick={scanCover} className="w-20 h-20 bg-white rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-transform border-4 border-white/20">
-              <div className="w-16 h-16 rounded-full border-2 border-black"></div>
-            </button>
-            <div className="w-10"></div>
-          </div>
-        </div>
-      )}
-
-      {/* REFINED DETAIL DRAWER */}
+      {/* Detail Overlay */}
       {isDetailOpen && selectedBook && (
         <div className="fixed inset-0 z-[150] flex items-end">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setIsDetailOpen(false)}></div>
           <div className="relative w-full max-w-2xl mx-auto bg-[#FDFDFB] rounded-t-[44px] shadow-2xl p-8 max-h-[95vh] overflow-y-auto animate-in slide-in-from-bottom duration-500">
             <div className="w-12 h-1.5 bg-black/10 rounded-full mx-auto mb-8"></div>
-            
-            {/* Header info */}
             <div className="flex space-x-6 mb-8">
               <div className="w-28 h-40 rounded-2xl overflow-hidden shadow-xl relative shrink-0 bg-[#EBEDE4]">
                 <img src={selectedBook.high_res_cover_url} className="w-full h-full object-cover" alt="" />
@@ -588,7 +860,6 @@ const App: React.FC = () => {
               </div>
             </div>
 
-            {/* Mode Selector Tabs */}
             <div className="flex bg-[#F3F3EF] rounded-2xl p-1 mb-8">
                {[
                  { id: 'Progress', icon: Icons.Award, label: 'Reading' },
@@ -607,7 +878,6 @@ const App: React.FC = () => {
             </div>
             
             <div className="min-h-[260px] mb-8">
-              {/* STYLE MODE: Customization */}
               {detailMode === 'Style' && (
                 <div className="animate-in fade-in duration-300">
                   <div className="flex items-center justify-between p-6 bg-white border border-black/5 rounded-[32px] soft-widget mb-6">
@@ -626,26 +896,14 @@ const App: React.FC = () => {
                 </div>
               )}
 
-              {/* ABOUT MODE: Blurb/Info */}
               {detailMode === 'About' && (
                 <div className="animate-in fade-in duration-300">
                   <div className="p-6 bg-white border border-black/5 rounded-[32px] soft-widget">
                     <p className="text-xs leading-relaxed text-black/70 italic mb-4">"{selectedBook.description || 'No summary available.'}"</p>
-                    {selectedBook.preview_link && (
-                      <a 
-                        href={selectedBook.preview_link} 
-                        target="_blank" 
-                        rel="noopener noreferrer" 
-                        className="inline-flex items-center space-x-2 text-[9px] font-black uppercase tracking-widest text-black underline underline-offset-4"
-                      >
-                        Explore in Library of Babel <Icons.ChevronRight />
-                      </a>
-                    )}
                   </div>
                 </div>
               )}
 
-              {/* PROGRESS MODE: Page tracking */}
               {detailMode === 'Progress' && (
                 <div className="animate-in fade-in duration-300">
                   <div className="soft-card p-6 bg-[#F3F3EF]/40 border border-black/[0.03]">
@@ -656,7 +914,6 @@ const App: React.FC = () => {
                         <span className="text-[8px] font-bold opacity-30 uppercase tracking-tighter">Explored</span>
                       </div>
                     </div>
-
                     <div className="grid grid-cols-2 gap-4 mb-6">
                       <div className="flex flex-col space-y-2">
                         <label className="text-[9px] font-black uppercase tracking-widest text-[#71717A]">Cur. Page</label>
@@ -677,26 +934,16 @@ const App: React.FC = () => {
                         />
                       </div>
                     </div>
-
                     <div className="relative h-2 bg-black/5 rounded-full overflow-hidden mb-8">
-                      <div 
-                        className={`absolute inset-y-0 left-0 transition-all duration-700 ease-out ${selectedBook.reading_status === ReadingStatus.FINISHED ? 'bg-green-500' : 'bg-black'}`}
-                        style={{ width: `${Math.min(100, (selectedBook.current_page / selectedBook.total_pages) * 100)}%` }}
-                      />
+                      <div className={`absolute inset-y-0 left-0 transition-all duration-700 ease-out ${selectedBook.reading_status === ReadingStatus.FINISHED ? 'bg-green-500' : 'bg-black'}`} style={{ width: `${Math.min(100, (selectedBook.current_page / selectedBook.total_pages) * 100)}%` }} />
                     </div>
-                    
                     {selectedBook.reading_status !== ReadingStatus.FINISHED ? (
-                      <button 
-                        onClick={markAsFinished}
-                        className="w-full py-4 bg-black text-white rounded-2xl text-[10px] font-bold uppercase tracking-widest shadow-lg flex items-center justify-center space-x-2 active:scale-95 transition-all"
-                      >
-                        <Icons.CheckCircle />
-                        <span>Mark as Finished</span>
+                      <button onClick={markAsFinished} className="w-full py-4 bg-black text-white rounded-2xl text-[10px] font-bold uppercase tracking-widest shadow-lg flex items-center justify-center space-x-2 active:scale-95 transition-all">
+                        <Icons.CheckCircle /><span>Mark as Finished</span>
                       </button>
                     ) : (
                       <div className="py-4 bg-green-50 text-green-700 rounded-2xl text-[10px] font-bold uppercase tracking-widest flex items-center justify-center space-x-2 border border-green-100">
-                        <Icons.CheckCircle />
-                        <span>Successfully Completed</span>
+                        <Icons.CheckCircle /><span>Successfully Completed</span>
                       </div>
                     )}
                   </div>
@@ -704,30 +951,35 @@ const App: React.FC = () => {
               )}
             </div>
 
-            <button 
-              onClick={() => setIsDetailOpen(false)}
-              className="w-full py-5 bg-[#F3F3EF] text-black rounded-3xl text-[10px] font-bold uppercase tracking-[0.2em] shadow-sm active:scale-95 transition-transform"
-            >
-              Close Volume
-            </button>
+            <button onClick={() => setIsDetailOpen(false)} className="w-full py-5 bg-[#F3F3EF] text-black rounded-3xl text-[10px] font-bold uppercase tracking-[0.2em] shadow-sm active:scale-95 transition-transform">Close Volume</button>
           </div>
         </div>
       )}
 
-      <BookmarkModal 
-        isOpen={isBookmarkModalOpen} 
-        onClose={() => setIsBookmarkModalOpen(false)} 
-        currentStyle={selectedBook?.custom_bookmark_style || BookmarkStyle.NONE}
-        onSelect={(style) => {
-          updateBook({ custom_bookmark_style: style });
-          setIsBookmarkModalOpen(false);
-        }}
-      />
+      {isCameraOpen && (
+        <div className="fixed inset-0 z-[100] bg-black flex flex-col">
+          <div className="flex-1 relative">
+            <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
+            <div className="absolute inset-0 border-[40px] border-black/40 flex items-center justify-center">
+              <div className="w-64 h-96 border-2 border-[#FFED4B] rounded-2xl shadow-[0_0_0_1000px_rgba(0,0,0,0.5)]"></div>
+            </div>
+          </div>
+          <div className="h-40 bg-black flex items-center justify-around px-10 shrink-0">
+            <button onClick={closeCamera} className="text-white/50 font-bold uppercase text-[10px] tracking-widest">Cancel</button>
+            <button onClick={scanCover} className="w-20 h-20 bg-white rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-transform border-4 border-white/20">
+              <div className="w-16 h-16 rounded-full border-2 border-black"></div>
+            </button>
+            <div className="w-10"></div>
+          </div>
+        </div>
+      )}
+
+      <BookmarkModal isOpen={isBookmarkModalOpen} onClose={() => setIsBookmarkModalOpen(false)} currentStyle={selectedBook?.custom_bookmark_style || BookmarkStyle.NONE} onSelect={(style) => { updateBook({ custom_bookmark_style: style }); setIsBookmarkModalOpen(false); }} />
 
       {loading && (
         <div className="fixed inset-0 z-[200] bg-white/80 backdrop-blur-md flex flex-col items-center justify-center">
           <div className="w-16 h-16 border-4 border-black/5 border-t-black rounded-full animate-spin"></div>
-          <p className="mt-6 text-[10px] font-bold uppercase tracking-[0.3em] animate-pulse">Consulting the Archives...</p>
+          <p className="mt-6 text-[10px] font-bold uppercase tracking-[0.3em] animate-pulse">Requesting Data...</p>
         </div>
       )}
 

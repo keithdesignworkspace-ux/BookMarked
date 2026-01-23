@@ -32,6 +32,8 @@ export interface UserProfile {
   display_name: string;
   account_created_date: number;
   total_books_read: number;
+  phone_number?: string;
+  avatar_url?: string;
 }
 
 export interface Recommendation {
