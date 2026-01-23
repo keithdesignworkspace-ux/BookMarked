@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect, useRef } from 'react';
 import { Book, BookmarkStyle, ReadingStatus, UserProfile, Recommendation } from './types';
 import { analyzeBookCover, getVibeSuggestions } from './services/geminiService';
@@ -142,7 +143,7 @@ const App: React.FC = () => {
       } else {
         setCurrentView('login');
       }
-    }, 2500); // 2.5s for splash
+    }, 2500); 
     return () => clearTimeout(splashTimeout);
   }, []);
 
@@ -212,6 +213,7 @@ const App: React.FC = () => {
     e.preventDefault();
     if (phoneNumber.length < 8) return;
     setLoading(true);
+    // Simulate sending OTP
     setTimeout(() => {
       setLoading(false);
       setLoginStep('otp');
@@ -222,6 +224,7 @@ const App: React.FC = () => {
     e.preventDefault();
     if (otp.length < 4) return;
     setLoading(true);
+    // Simulate OTP verification
     setTimeout(() => {
       setLoading(false);
       setCurrentView('username');
@@ -364,7 +367,6 @@ const App: React.FC = () => {
     }
   };
 
-  // Added handleSearch to handle manual search form submission
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
@@ -379,13 +381,11 @@ const App: React.FC = () => {
     }
   };
 
-  // Added handleTabClick to manage navigation and special actions like Scan
   const handleTabClick = (id: string) => {
     if (id === 'Scan') {
       openCamera();
     } else {
       setActiveTab(id);
-      // Clear results when navigating away or back to search to refresh state
       if (id !== 'Search') {
         setSearchResults([]);
       }
@@ -397,13 +397,13 @@ const App: React.FC = () => {
   if (currentView === 'splash') {
     return (
       <div className="flex flex-col h-screen bg-[#F3F3EF] items-center justify-center p-8 overflow-hidden">
-        <div className="animate-in fade-in zoom-in duration-1000 flex flex-col items-center">
-          <div className="w-24 h-24 bg-black rounded-[28px] shadow-2xl flex items-center justify-center mb-6">
-            <div className="w-4 h-12 bg-[#FFED4B] rounded-full animate-pulse"></div>
+        <div className="animate-in fade-in slide-in-from-bottom duration-1000 flex flex-col items-center">
+          <div className="w-16 h-16 bg-black rounded-[20px] shadow-2xl flex items-center justify-center mb-6">
+            <div className="w-2.5 h-8 bg-[#FFED4B] rounded-full"></div>
           </div>
-          <h1 className="text-4xl font-black tracking-tighter uppercase text-black">BookMarked</h1>
-          <div className="mt-4 w-48 h-1 bg-black/5 rounded-full overflow-hidden">
-            <div className="h-full bg-black animate-[progress_2s_ease-in-out]"></div>
+          <h1 className="text-2xl font-black tracking-tighter uppercase text-black">BookMarked</h1>
+          <div className="mt-6 w-32 h-1 bg-black/5 rounded-full overflow-hidden">
+            <div className="h-full bg-black animate-[progress_2.5s_ease-in-out]"></div>
           </div>
         </div>
         <style>{`
@@ -498,15 +498,25 @@ const App: React.FC = () => {
                 <div className="flex justify-center space-x-2">
                   <input 
                     autoFocus
-                    type="number" 
+                    type="text" 
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     placeholder="0000"
-                    maxLength={4}
                     value={otp}
-                    onChange={(e) => setOtp(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, ''); 
+                      if (val.length <= 4) setOtp(val);
+                    }}
                     className="w-40 bg-white text-center py-4 rounded-3xl text-2xl font-black border border-black/5 outline-none tracking-[0.5em]"
                   />
                 </div>
-                <button type="submit" className="w-full bg-black text-white py-4 rounded-full font-bold text-[10px] uppercase tracking-widest shadow-lg">Verify & Proceed</button>
+                <button 
+                  type="submit" 
+                  disabled={otp.length !== 4}
+                  className={`w-full py-4 rounded-full font-bold text-[10px] uppercase tracking-widest shadow-lg transition-all ${otp.length === 4 ? 'bg-black text-white' : 'bg-black/10 text-black/30'}`}
+                >
+                  Verify & Proceed
+                </button>
                 <button type="button" onClick={() => setLoginStep('phone')} className="text-[8px] font-black uppercase tracking-widest text-black/20 text-center">Wrong number?</button>
               </form>
             )}
@@ -572,7 +582,7 @@ const App: React.FC = () => {
           </div>
           <button onClick={() => setActiveTab('User')} className="w-10 h-10 bg-white rounded-full shadow-sm flex items-center justify-center border border-black/5 active:scale-95 transition-transform overflow-hidden relative group">
              <div className="w-full h-full bg-[#FFED4B] flex items-center justify-center font-black text-xs">
-               {user?.display_name.charAt(0).toUpperCase()}
+               {user?.display_name?.charAt(0).toUpperCase() || '?'}
              </div>
           </button>
         </div>
@@ -588,7 +598,6 @@ const App: React.FC = () => {
 
             <div className="relative mb-10 shrink-0">
               <div className="absolute inset-0 bg-gradient-to-b from-black/[0.03] to-transparent rounded-[40px] pointer-events-none"></div>
-              
               <div className="flex overflow-x-auto shelf-scroll space-x-5 pb-8 pt-4 px-3 items-end min-h-[180px]">
                 {books.length === 0 ? (
                   <div className="w-full flex flex-col items-center justify-center py-10 opacity-20 border-2 border-dashed border-black/10 rounded-[40px] bg-white/50">
@@ -816,7 +825,6 @@ const App: React.FC = () => {
               transform: 'translateX(-50%)'
             }}
           />
-          
           {navItems.map(item => (
             <button 
               key={item.id} 
